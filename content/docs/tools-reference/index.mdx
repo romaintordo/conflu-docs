@@ -234,6 +234,20 @@ Returns `contact`, with the same fields as a `microsoft_list_contacts` row.
 **No duplicate check.** Outlook happily stores the same person twice, so an assistant
 should search with `microsoft_list_contacts` first when the person may already be saved.
 
+### `microsoft_list_task_lists`
+
+List the account's To Do lists, with the id that `microsoft_list_tasks` and
+`microsoft_create_task` take as `list_id`.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `account_id` | string | primary | Account UUID or `"all"` |
+
+Returns `task_lists`. Each row has `list_id`, `name`, `is_shared`, and a `kind`:
+`default` (the **Tasks** list), `custom` (lists you made), or `flagged_emails` (filled by
+Outlook with one task per flagged message). Rows come in that order: Tasks first,
+Flagged Emails last.
+
 ### `microsoft_list_tasks`
 
 List Microsoft To Do tasks.
@@ -245,7 +259,9 @@ List Microsoft To Do tasks.
 | `status` | string | `notStarted` | `notStarted` \| `inProgress` \| `completed` \| `all` |
 | `limit` | integer | 25 | Max tasks total (1–50) |
 
-Call without `list_id` first to discover list ids and names.
+Without `list_id`, lists are read in the order `microsoft_list_task_lists` returns them —
+Tasks first, Flagged Emails last — until `limit` is reached. Get list ids from
+[`microsoft_list_task_lists`](#microsoft_list_task_lists).
 
 ### `microsoft_create_task`
 
@@ -255,7 +271,7 @@ another. **Cannot** use `account_id: "all"`.
 | Parameter | Required | Description |
 | --- | --- | --- |
 | `title` | yes | Task title |
-| `list_id` | no | To Do list id from `microsoft_list_tasks`. Omit for the default list |
+| `list_id` | no | To Do list id from `microsoft_list_task_lists`. Omit for the default list |
 | `account_id` | no | Defaults to primary |
 | `due_date_time` | no | ISO 8601 |
 | `importance` | no | `low` \| `normal` \| `high` |
