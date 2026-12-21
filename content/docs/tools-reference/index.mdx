@@ -14,7 +14,7 @@ Conflu implements MCP **tools/call** over `POST https://mcp.conflu.xyz/v1`. Tool
 | `account_id` | Most tools | Firestore account UUID, `"all"` for every connected account (list tools), or omit for your **primary** account |
 | `limit` | List tools | Per-account or total cap (1–50 depending on tool) |
 
-Write tools (`*_create_task`, `*_complete_task`) require a single account — **not** `"all"`.
+Write tools (`*_create_task`, `*_complete_task`, `microsoft_create_calendar_event`, `microsoft_create_contact`) require a single account — **not** `"all"`.
 
 ## Multi-account list responses
 
@@ -117,6 +117,40 @@ List calendar events (default window: now → +7 days).
 | `end_datetime` | string | +7 days | ISO 8601 end |
 | `limit` | integer | 20 | Max events per account (1–50) |
 
+### `microsoft_create_calendar_event`
+
+Create an event on one account's own calendar. **Takes no attendees and sends no
+invitations**: the event appears on that calendar only and nobody is notified. To invite
+people, add them to the event in Outlook afterwards.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `title` | yes | Event title (up to 255 characters) |
+| `start` | yes | ISO 8601. A local time such as `2026-12-22T14:00:00` is read in `time_zone`; a time with an offset or `Z` is converted to UTC. A date such as `2026-12-22` for all-day events |
+| `end` | no | Same form as `start`. Required unless `is_all_day`. Must be after `start` |
+| `time_zone` | no | IANA name such as `Europe/Paris` (Windows names like `Romance Standard Time` also work). Default `UTC`. Ignored when `start`/`end` carry an offset |
+| `is_all_day` | no | `true` for an all-day event. `end` is the day *after* the last day and defaults to `start` + 1 day |
+| `location` | no | Plain text (up to 255 characters) |
+| `body` | no | Notes, plain text (up to 10,000 characters) |
+| `account_id` | no | A specific account UUID or email — **not** `"all"`. Defaults to your primary Microsoft account |
+
+```json
+{
+  "name": "microsoft_create_calendar_event",
+  "arguments": {
+    "account_id": "6324d63c-…",
+    "title": "Board prep",
+    "start": "2026-12-22T14:00:00",
+    "end": "2026-12-22T15:30:00",
+    "time_zone": "Europe/Paris"
+  }
+}
+```
+
+Returns `event` (the same fields as `microsoft_list_calendar_events`) and `web_link`, a
+link that opens the event in Outlook. Mixing a local `start` with an offset `end` is
+rejected with `INVALID_PARAMETERS`, as is an all-day event whose times are not midnight.
+
 ### `microsoft_list_contacts`
 
 List contacts; optional name/email filter.
@@ -126,6 +160,47 @@ List contacts; optional name/email filter.
 | `account_id` | string | primary | Account UUID or `"all"` |
 | `search` | string | — | Optional substring filter |
 | `limit` | integer | 25 | Max contacts per account (1–50) |
+
+### `microsoft_create_contact`
+
+Add a contact to one account's Outlook contacts (the default Contacts folder). Nobody is
+notified.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `given_name` | no | First name |
+| `surname` | no | Last name |
+| `display_name` | no | Name as shown in Outlook. Defaults to first + last name, then `company`, then the first email |
+| `email_addresses` | no | List of email addresses, **at most 3** (Outlook's limit). Duplicates are dropped |
+| `mobile_phone` | no | Mobile number |
+| `business_phone` | no | Work number |
+| `home_phone` | no | Home number |
+| `company` | no | Company name |
+| `job_title` | no | Job title |
+| `notes` | no | Notes, plain text (up to 10,000 characters) |
+| `account_id` | no | A specific account UUID or email — **not** `"all"`. Defaults to your primary Microsoft account |
+
+A contact needs at least a name, a company or an email address; anything less returns
+`INVALID_PARAMETERS`.
+
+```json
+{
+  "name": "microsoft_create_contact",
+  "arguments": {
+    "account_id": "6324d63c-…",
+    "given_name": "Jane",
+    "surname": "Doe",
+    "email_addresses": ["jane@example.com"],
+    "company": "Acme",
+    "job_title": "CFO"
+  }
+}
+```
+
+Returns `contact`, with the same fields as a `microsoft_list_contacts` row.
+
+**No duplicate check.** Outlook happily stores the same person twice, so an assistant
+should search with `microsoft_list_contacts` first when the person may already be saved.
 
 ### `microsoft_list_tasks`
 
@@ -142,12 +217,13 @@ Call without `list_id` first to discover list ids and names.
 
 ### `microsoft_create_task`
 
-Create a task in a specific list. **Cannot** use `account_id: "all"`.
+Create a task. Goes to the account's default list (**Tasks**) unless `list_id` names
+another. **Cannot** use `account_id: "all"`.
 
 | Parameter | Required | Description |
 | --- | --- | --- |
-| `list_id` | yes | To Do list id |
 | `title` | yes | Task title |
+| `list_id` | no | To Do list id from `microsoft_list_tasks`. Omit for the default list |
 | `account_id` | no | Defaults to primary |
 | `due_date_time` | no | ISO 8601 |
 | `importance` | no | `low` \| `normal` \| `high` |
