@@ -14,7 +14,7 @@ Conflu implements MCP **tools/call** over `POST https://mcp.conflu.xyz/v1`. Tool
 | `account_id` | Most tools | Firestore account UUID, `"all"` for every connected account (list tools), or omit for your **primary** account |
 | `limit` | List tools | Per-account or total cap (1–50 depending on tool) |
 
-Write tools (`*_create_task`, `*_complete_task`, `microsoft_create_calendar_event`, `microsoft_create_contact`) require a single account — **not** `"all"`.
+Write tools — every `create`, `update`, `complete` and `delete` tool, and `microsoft_create_draft` — require a single account (its UUID or email address), **not** `"all"`. Omitted, they act on your primary account.
 
 ## Multi-account list responses
 
@@ -47,6 +47,19 @@ Disconnected accounts are not queried; they are listed in `errors` with `ACCOUNT
 ---
 
 ## Microsoft 365
+
+### What the Microsoft write tools will not do
+
+- **Send email.** `microsoft_create_draft` puts the email in the Drafts folder; you read it
+  and press Send in Outlook. No Conflu tool sends mail.
+- **Email anyone else.** Editing or deleting a calendar event that has other attendees, or
+  that someone else organised, is refused with `INVALID_PARAMETERS`, because Outlook would
+  send them an update or a cancellation. Make those changes in Outlook.
+- **Delete for good, except tasks.** Deleted emails and contacts go to **Deleted Items**,
+  where Outlook can restore them. Microsoft To Do has no recycle bin, so
+  `microsoft_delete_task` is permanent.
+
+Assistants are told to confirm with you which item they mean before any delete.
 
 ### `microsoft_list_emails`
 
@@ -138,6 +151,69 @@ return metadata and a message explaining what they are, rather than an error.
 See [Graph attachment: get](https://learn.microsoft.com/en-us/graph/api/attachment-get).
 
 
+### `microsoft_create_draft`
+
+Write an email as a **draft** in one account's Drafts folder. **Nothing is sent**: open it
+with `web_link`, check it, and press Send in Outlook.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `to` | no | Recipient addresses (new email or forward), up to 25 |
+| `cc` | no | Cc addresses, up to 25 (new email only) |
+| `bcc` | no | Bcc addresses, up to 25 (new email only) |
+| `subject` | no | Subject, up to 255 characters (new email only) |
+| `body` | no | The message, plain text, up to 50,000 characters |
+| `reply_to_message_id` | no | `message_id` from `microsoft_list_emails` of the email to answer or forward |
+| `reply_mode` | no | With `reply_to_message_id`: `reply` (default, to the sender), `reply_all` or `forward` (to the addresses in `to`) |
+| `account_id` | no | A specific account UUID or email — **not** `"all"`. Defaults to your primary Microsoft account |
+
+A new email needs a subject or a body. A reply or forward keeps Outlook's `RE:`/`FW:`
+subject and quotes the original below your text, so `subject`, `cc` and `bcc` are
+rejected there; add Cc in Outlook before sending.
+
+```json
+{
+  "name": "microsoft_create_draft",
+  "arguments": {
+    "account_id": "6324d63c-…",
+    "reply_to_message_id": "AAMkAG…",
+    "reply_mode": "reply",
+    "body": "Thanks, Thursday at 10 works for me."
+  }
+}
+```
+
+Returns `draft`: `draft_id`, `kind` (`new`, `reply`, `reply_all` or `forward`),
+`subject`, `to`, `cc`, `web_link` and `sent: false`. If the draft was created but the
+text could not be added to it, the result still returns `draft` with a `warning`; open it
+in Outlook rather than asking for another, or you will get two drafts.
+
+### `microsoft_update_email`
+
+Mark an email read or unread, flag it, or move it to Inbox, Archive or Junk.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `message_id` | yes | From `microsoft_list_emails` |
+| `is_read` | no | `true` = read, `false` = unread |
+| `flag` | no | `flagged` \| `complete` \| `none` |
+| `move_to` | no | `inbox` \| `archive` \| `junk` |
+| `account_id` | no | A specific account UUID or email — **not** `"all"` |
+
+Give at least one of `is_read`, `flag` or `move_to`. Returns `email`. **Moving gives the
+email a new `message_id`**, which the result carries; use it for any later call.
+
+### `microsoft_delete_email`
+
+Move an email to **Deleted Items**, where it can be restored in Outlook.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `message_id` | yes | From `microsoft_list_emails` |
+| `account_id` | no | A specific account UUID or email — **not** `"all"` |
+
+Returns `deleted` with the email's new `message_id` and `moved_to: "Deleted Items"`.
+
 ### `microsoft_list_calendar_events`
 
 List calendar events (default window: now → +7 days).
@@ -182,6 +258,39 @@ people, add them to the event in Outlook afterwards.
 Returns `event` (the same fields as `microsoft_list_calendar_events`) and `web_link`, a
 link that opens the event in Outlook. Mixing a local `start` with an offset `end` is
 rejected with `INVALID_PARAMETERS`, as is an all-day event whose times are not midnight.
+
+### `microsoft_update_calendar_event`
+
+Change an event on one account's own calendar: title, time, location or notes. **Only
+events this account organised with nobody else on them**; anything else is refused with
+`INVALID_PARAMETERS`, because Outlook would email the attendees an update.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `event_id` | yes | From `microsoft_list_calendar_events` |
+| `title` | no | New title |
+| `start` | no | New start, ISO 8601, same forms as `microsoft_create_calendar_event`. Give `end` with it |
+| `end` | no | New end |
+| `time_zone` | no | IANA name for `start`/`end`. Default `UTC` |
+| `is_all_day` | no | `true` for an all-day event (dates, not times) |
+| `location` | no | New location, or `""` to clear it |
+| `body` | no | New notes as plain text, or `""` to clear them |
+| `account_id` | no | A specific account UUID or email — **not** `"all"` |
+
+Only the fields you give change. Returns `event`, with the same fields as
+`microsoft_list_calendar_events`.
+
+### `microsoft_delete_calendar_event`
+
+Delete an event from one account's own calendar. The same rule applies: only events this
+account organised with nobody else on them, so nobody receives a cancellation.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `event_id` | yes | From `microsoft_list_calendar_events` |
+| `account_id` | no | A specific account UUID or email — **not** `"all"` |
+
+Returns `deleted` with `event_id` and `deleted: true`.
 
 ### `microsoft_list_contacts`
 
@@ -233,6 +342,36 @@ Returns `contact`, with the same fields as a `microsoft_list_contacts` row.
 
 **No duplicate check.** Outlook happily stores the same person twice, so an assistant
 should search with `microsoft_list_contacts` first when the person may already be saved.
+
+### `microsoft_update_contact`
+
+Change an Outlook contact. Only the fields you give change; `""` clears a field. Nobody is
+notified.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `contact_id` | yes | From `microsoft_list_contacts` |
+| `given_name`, `surname`, `display_name` | no | Names |
+| `email_addresses` | no | **Replaces the whole list**, at most 3 |
+| `mobile_phone`, `business_phone`, `home_phone` | no | Phone numbers |
+| `company`, `job_title` | no | Work details |
+| `notes` | no | Plain text, up to 10,000 characters |
+| `account_id` | no | A specific account UUID or email — **not** `"all"` |
+
+Returns `contact`, with the same fields as a `microsoft_list_contacts` row. To add one
+address, pass the existing addresses plus the new one.
+
+### `microsoft_delete_contact`
+
+Delete an Outlook contact. It goes to **Deleted Items**, where it can be restored in
+Outlook.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `contact_id` | yes | From `microsoft_list_contacts` |
+| `account_id` | no | A specific account UUID or email — **not** `"all"` |
+
+Returns `deleted` with `contact_id` and `deleted: true`.
 
 ### `microsoft_list_task_lists`
 
@@ -286,6 +425,36 @@ Mark a task completed.
 | `list_id` | yes | To Do list id |
 | `task_id` | yes | Task id |
 | `account_id` | no | Defaults to primary |
+
+### `microsoft_update_task`
+
+Change a To Do task: title, due date, importance, notes or status.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `list_id` | yes | To Do list id, from `microsoft_list_tasks` |
+| `task_id` | yes | Task id, from `microsoft_list_tasks` |
+| `title` | no | New title |
+| `due_date_time` | no | ISO 8601, or `""` to remove the due date |
+| `importance` | no | `low` \| `normal` \| `high` |
+| `body` | no | Notes, plain text |
+| `status` | no | `not_started` \| `in_progress` \| `completed` |
+| `account_id` | no | A specific account UUID or email — **not** `"all"` |
+
+Returns `task`.
+
+### `microsoft_delete_task`
+
+**Permanently** delete a To Do task. To Do has no recycle bin, so this cannot be undone.
+If the task is done, use `microsoft_complete_task` instead.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `list_id` | yes | To Do list id |
+| `task_id` | yes | Task id |
+| `account_id` | no | A specific account UUID or email — **not** `"all"` |
+
+Returns `deleted` with `task_id`, `deleted: true` and `recoverable: false`.
 
 ### `microsoft_list_files`
 
@@ -542,6 +711,8 @@ Failed tools return JSON-RPC **200** with an MCP result where `isError: true` an
 }
 ```
 
-Common codes: `UNAUTHORIZED`, `QUOTA_EXCEEDED_REQUESTS`, `QUOTA_EXCEEDED_EGRESS`, `PLAN_UPGRADE_REQUIRED`, `ACCOUNT_DISCONNECTED`, `ACCOUNT_NOT_FOUND`, `PROVIDER_ERROR`, `RATE_LIMITED_BY_PROVIDER`, `INSUFFICIENT_SCOPES`, `INVALID_PARAMETERS`, `TOOL_NOT_FOUND`.
+Common codes: `UNAUTHORIZED`, `QUOTA_EXCEEDED_REQUESTS`, `QUOTA_EXCEEDED_EGRESS`, `PLAN_UPGRADE_REQUIRED`, `ACCOUNT_DISCONNECTED`, `ACCOUNT_NOT_FOUND`, `PROVIDER_ERROR`, `RATE_LIMITED_BY_PROVIDER`, `INSUFFICIENT_SCOPES`, `INVALID_PARAMETERS`, `ITEM_NOT_FOUND`, `TOOL_NOT_FOUND`.
+
+`ITEM_NOT_FOUND` means the email, event, contact or task id no longer exists in that account — it was moved, deleted, or belongs to a different account. List again to get a current id.
 
 See [Troubleshooting](/docs/troubleshooting) for what to do next.
