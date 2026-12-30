@@ -456,6 +456,67 @@ If the task is done, use `microsoft_complete_task` instead.
 
 Returns `deleted` with `task_id`, `deleted: true` and `recoverable: false`.
 
+### Teams chats (opt-in)
+
+Teams chats are **off by default** and are turned on per account: in the dashboard, open
+**Connections → Accounts** and press **Turn on Teams chats** on a work or school
+Microsoft 365 account. Microsoft then asks you once for permission to read your chats
+(`Chat.Read`). Some organisations require an administrator to approve that; if yours does,
+the dashboard says so and the account keeps working as before.
+
+- **Read only.** Conflu cannot send, edit or react to Teams messages.
+- **Chats, not channels.** One-on-one, group and meeting chats; team channels are not
+  included.
+- **Work or school accounts only.** Microsoft does not offer chats to personal accounts,
+  so the button is not shown for them.
+- **One account per call.** Both tools need a specific account, **not** `"all"`.
+
+On an account without Teams chats turned on, both tools return `INSUFFICIENT_SCOPES` with
+a pointer to the button.
+
+### `microsoft_list_chats`
+
+List the account's Teams chats, most recent first.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `account_id` | string | primary | A specific account UUID or email — **not** `"all"` |
+| `limit` | integer | 20 | Max chats (1–50) |
+
+Returns `chats` and `has_more`. Each chat has `chat_id`, `chat_type` (`one_on_one`,
+`group` or `meeting`), `title` (the chat's name, or for an unnamed chat up to three of the
+other people in it), `members` (up to 10 names), `member_count`, `last_message`
+(`from`, `sent_at` and a `preview` of up to 200 characters), `unread` and `web_url`, a
+link that opens the chat in Teams.
+
+### `microsoft_read_chat`
+
+Read messages from one chat, **oldest first** so the conversation reads in order.
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `chat_id` | yes | From `microsoft_list_chats` |
+| `limit` | no | Max messages (1–50, default 25). The most recent messages are returned |
+| `before` | no | ISO 8601 date-time: only messages sent before it. Pass `next_before` from the previous result to page further back |
+| `account_id` | no | A specific account UUID or email — **not** `"all"` |
+
+```json
+{
+  "name": "microsoft_read_chat",
+  "arguments": {
+    "account_id": "6324d63c-…",
+    "chat_id": "19:…@unq.gbl.spaces",
+    "limit": 25
+  }
+}
+```
+
+Returns `messages`, `has_more` and, when there are older messages, `next_before`. Each
+message has `message_id`, `sent_at`, `from`, `text` (plain text), `edited`, `attachments`
+(file names) and `truncated`. System events (someone joined, the chat was renamed) and
+deleted messages are left out. On the **Free** plan each message is cut at 500
+characters, the same limit as email bodies; `truncated` is then `true`.
+
 ### `microsoft_list_files`
 
 List or search OneDrive items (metadata only).
